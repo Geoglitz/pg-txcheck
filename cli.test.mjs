@@ -19,3 +19,27 @@ test('missing file and unknown option return 2',()=>{
   assert.equal(run(['--wat']).status,2);
 });
 test('no args is usage error; help succeeds',()=>{assert.equal(run([]).status,2);assert.equal(run(['--help']).status,0);});
+
+test('GitHub annotations include source location and preserve exit code',()=>{
+  const r=run(['--github','-'],'BEGIN;\n  VACUUM;');
+  assert.equal(r.status,1);
+  assert.match(r.stdout,/^::error title=TX003,line=2,col=3::VACUUM/);
+});
+test('GitHub annotations escape untrusted paths and errors',()=>{
+  const r=run(['--github','no-such-file,:%\n::warning::injected.sql']);
+  assert.equal(r.status,2);
+  assert.equal(r.stdout.trimEnd().split('\n').length,1);
+  assert.match(r.stdout,/file=no-such-file%2C%3A%25%0A%3A%3Awarning%3A%3Ainjected.sql/);
+  assert.match(r.stdout,/^::error title=INPUT_ERROR,/);
+});
+test('GitHub annotations report incomplete input with exit status 2',()=>{
+  const r=run(['--github','-'],"SELECT 'bad");
+  assert.equal(r.status,2);
+  assert.match(r.stdout,/^::error title=UNCLOSED_QUOTE,line=1,col=8::/);
+});
+test('machine-readable formats are mutually exclusive',()=>{
+  assert.equal(run(['--json','--github','-'],'SELECT 1').status,2);
+});
+test('-- terminates option parsing, including help',()=>{
+  assert.equal(run(['--','--help']).status,2);
+});

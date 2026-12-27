@@ -53,7 +53,7 @@ export function scanSql(sql) {
   const statements=[], starts=lineStarts(sql); let tokens=[], i=0, incomplete=null, parens=[];
   const pos = offset => location(starts,offset);
   const error = (offset, code, message) => { incomplete={code,message,...pos(offset)}; };
-  const push = (kind,value,offset) => tokens.push({kind,value,offset});
+  const push = (kind,value,offset,endOffset) => tokens.push({kind,value,offset,...(endOffset===undefined?{}:{endOffset})});
   const finish = end => {
     if (!tokens.length) return;
     const unsupported=detectUnsupported(tokens);
@@ -86,7 +86,7 @@ export function scanSql(sql) {
     if(tag) {
       const start=i, end=sql.indexOf(tag,i+tag.length);
       if(end===-1) {error(start,'UNCLOSED_DOLLAR_QUOTE','Unclosed dollar-quoted literal.');break;}
-      i=end+tag.length; push('literal','',start); continue;
+      i=end+tag.length; push('literal','',start,i); continue;
     }
     // E'...' has backslash escapes; ordinary strings assume standard_conforming_strings=on.
     const escapeString=(c==='E'||c==='e') && n==="'";
@@ -105,7 +105,7 @@ export function scanSql(sql) {
         i++;
       }
       if(!closed) {error(start,'UNCLOSED_QUOTE','Unclosed quoted literal or identifier.');break;}
-      push(quote==='"'?'identifier':'literal','',start); continue;
+      push(quote==='"'?'identifier':'literal','',start,i); continue;
     }
     if(wordStart(c)) {
       const start=i++;
@@ -137,7 +137,54 @@ const rules = Object.freeze({
   dropTablespace:rule('TX008','DROP TABLESPACE','sql-droptablespace.html'),
   reindex:rule('TX009','REINDEX (concurrent or schema/database/system scope)','sql-reindex.html'),
 });
-function incompatible(tokens) {
+// REINDEX accepts CONCURRENTLY both as a keyword and as a boolean option.
+function booleanOption(tokens, sql) {
+  if (!tokens.length) return true; // omitted argument means true
+  let value;
+  if (tokens.length===1) {
+    const token=tokens[0];
+    if (token.kind==='word'||token.kind==='symbol') value=token.value;
+    else {
+      const raw=sql.slice(token.offset,token.endOffset);
+      // Standard strings, simple escape strings, identifiers, and dollar quotes.
+      const quoted=raw.match(/^(?:[eE])?'([^'\\]*)'$/u)||raw.match(/^"([^"]*)"$/u);
+      if (quoted) value=quoted[1];
+      else {
+        const tag=dollarTag(raw,0);
+        if(tag) value=raw.slice(tag.length,-tag.length);
+      }
+    }
+  }
+  if (value===undefined) return null;
+  value=value.trim().toUpperCase();
+  const yes=['TRUE','YES','ON','1'].some(v=>value && v.startsWith(value));
+  const no=['FALSE','NO','OFF','0'].some(v=>value && v.startsWith(value));
+  return yes===no?null:yes;
+}
+function reindexOptions(tokens, sql) {
+  let index=1, concurrent=false, unknown=null;
+  if(tokens[index]?.kind!=='symbol'||tokens[index].value!=='(') return {index,concurrent,unknown};
+  index++;
+  // For valid SQL the options are a flat comma-separated list. Quoted values
+  // are opaque, so a tablespace called "concurrently" isn't an option.
+  let option=[];
+  const finish=()=>{
+    if(kw(option,0,'CONCURRENTLY')) {
+      const enabled=booleanOption(option.slice(1),sql);
+      if(enabled===null) unknown=option[0].offset;
+      else {concurrent=enabled;unknown=null;}
+    }
+    option=[];
+  };
+  while(index<tokens.length) {
+    const t=tokens[index++];
+    if(t.kind==='symbol'&&t.value===')') {finish();break;}
+    if(t.kind==='symbol'&&t.value===',') {finish();continue;}
+    option.push(t);
+  }
+  return {index,concurrent,unknown};
+}
+function incompatible(tokens, sql) {
   if(prefix(tokens,'CREATE','INDEX','CONCURRENTLY') || prefix(tokens,'CREATE','UNIQUE','INDEX','CONCURRENTLY')) return rules.createIndex;
   if(prefix(tokens,'DROP','INDEX','CONCURRENTLY')) return rules.dropIndex;
   if(prefix(tokens,'VACUUM')) return rules.vacuum;
@@ -147,18 +194,11 @@ function incompatible(tokens) {
   if(prefix(tokens,'CREATE','TABLESPACE')) return rules.createTablespace;
   if(prefix(tokens,'DROP','TABLESPACE')) return rules.dropTablespace;
   if(prefix(tokens,'REINDEX')) {
-    let j=1;
-    if(tokens[j]?.value==='(') {
-      let depth=1; j++;
-      while(j<tokens.length && depth) {
-        if(tokens[j].value==='(') depth++;
-        else if(tokens[j].value===')') depth--;
-        j++;
-      }
-    }
+    const {index:j,concurrent,unknown}=reindexOptions(tokens,sql);
     const scope=tokens[j];
     if(scope?.kind==='word' && (['SCHEMA','DATABASE','SYSTEM'].includes(scope.value) ||
-      (['INDEX','TABLE'].includes(scope.value) && kw(tokens,j+1,'CONCURRENTLY')))) return rules.reindex;
+      (['INDEX','TABLE'].includes(scope.value) && (concurrent||kw(tokens,j+1,'CONCURRENTLY'))))) return rules.reindex;
+    if(scope?.kind==='word' && ['INDEX','TABLE'].includes(scope.value) && unknown!==null) return {unknown};
   }
   return null;
 }
@@ -185,12 +225,17 @@ function transactionChange(tokens) {
  */
 export function inspectSql(sql,{assumeTransaction=false}={}) {
   if(typeof assumeTransaction!=='boolean') throw new TypeError('assumeTransaction must be boolean');
-  const {statements,incomplete}=scanSql(sql);
+  const scanned=scanSql(sql);
+  const {statements}=scanned; let incomplete=scanned.incomplete;
   const diagnostics=[]; let explicit=false;
   for(const statement of statements) {
     const {tokens,start}=statement;
-    const match=incompatible(tokens);
+    const match=incompatible(tokens,sql);
     if(match && (explicit||assumeTransaction)){
+      if(match.unknown!==undefined) {
+        incomplete={code:'UNSUPPORTED_BOOLEAN_OPTION',message:'Could not determine the value of the REINDEX CONCURRENTLY option.',...location(lineStarts(sql),match.unknown)};
+        break;
+      }
       const context=explicit?'explicit transaction':'assumed migration-runner transaction';
       diagnostics.push({...match,...start,context,
         message:`${match.command} is incompatible with a transaction block; review migration runner settings and move it to a separate non-transactional migration.`});
