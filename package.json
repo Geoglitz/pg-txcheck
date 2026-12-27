@@ -1,14 +1,34 @@
 {
   "name": "@geoglitz/pg-txcheck",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Offline PostgreSQL migration preflight for transaction-incompatible SQL commands",
   "type": "module",
   "exports": "./index.mjs",
-  "bin": {"pg-txcheck": "./cli.mjs"},
-  "files": ["index.mjs", "cli.mjs", "README.md", "LICENSE"],
-  "scripts": {"test": "node --test"},
-  "engines": {"node": ">=20"},
+  "bin": {
+    "pg-txcheck": "./cli.mjs"
+  },
+  "files": [
+    "index.mjs",
+    "cli.mjs",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  },
   "license": "MIT",
-  "keywords": ["postgresql", "migration", "transactions", "sql", "ci"],
-  "repository": {"type": "git", "url": "git+https://github.com/Geoglitz/pg-txcheck.git"}
+  "keywords": [
+    "postgresql",
+    "migration",
+    "transactions",
+    "sql",
+    "ci"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Geoglitz/pg-txcheck.git"
+  }
 }

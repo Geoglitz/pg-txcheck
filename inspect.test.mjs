@@ -98,3 +98,24 @@ test('SQL is not silently coerced',()=>{
   assert.throws(()=>inspectSql(null),TypeError);
   assert.throws(()=>inspectSql('SELECT 1',{assumeTransaction:'yes'}),TypeError);
 });
+
+for (const option of ['CONCURRENTLY','CONCURRENTLY TRUE','CONCURRENTLY ON','CONCURRENTLY 1',"CONCURRENTLY 'yes'","CONCURRENTLY 't'",'VERBOSE, CONCURRENTLY','CONCURRENTLY /* flag */ TRUE, VERBOSE']) {
+  test('REINDEX enabled boolean option: '+option,()=>{
+    assert.deepEqual(ids(tx('REINDEX ('+option+') INDEX idx')),['TX009']);
+    assert.deepEqual(ids('REINDEX ('+option+') TABLE t'),[]);
+    assert.deepEqual(ids('REINDEX ('+option+') TABLE t',{assumeTransaction:true}),['TX009']);
+  });
+}
+for (const option of ['CONCURRENTLY FALSE','CONCURRENTLY OFF','CONCURRENTLY 0',"CONCURRENTLY 'no'","CONCURRENTLY 'f'",'VERBOSE, CONCURRENTLY FALSE','TABLESPACE "concurrently"']) {
+  test('REINDEX disabled/unrelated boolean option: '+option,()=>{
+    assert.deepEqual(ids(tx('REINDEX ('+option+') INDEX idx')),[]);
+  });
+}
+test('REINDEX transaction-incompatible scope remains a finding despite disabled concurrent flag',()=>{
+  assert.deepEqual(ids(tx('REINDEX (CONCURRENTLY FALSE) SCHEMA public')),['TX009']);
+});
+test('unsupported boolean encoding cannot silently pass inside a transaction',()=>{
+  const r=inspectSql(String.raw`BEGIN; REINDEX (CONCURRENTLY E'\x74') INDEX idx;`);
+  assert.equal(r.incomplete?.code,'UNSUPPORTED_BOOLEAN_OPTION');
+  assert.equal(r.diagnostics.length,0);
+});

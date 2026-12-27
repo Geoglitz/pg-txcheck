@@ -40,6 +40,20 @@ Result fields:
 - `statementCount`: number of complete scanned statements, including transaction commands.
 - `assumeTransaction`: the supplied runner assumption.
 
+### GitHub Actions integration
+
+Run the checker as a CI step against your migration files (use separate runner assumptions for files with different transaction policies):
+
+```yaml
+- uses: actions/checkout@v4
+- uses: actions/setup-node@v4
+  with:
+    node-version: 22
+- run: node path/to/pg-txcheck/cli.mjs --github --assume-transaction migrations/*.sql
+```
+
+Here `path/to/pg-txcheck` is a local checkout of this repository; the npm package is not yet published. `--github` emits source-file error annotations for findings and incomplete analysis, with the same exit codes as the default output. Use relative paths from the workflow workspace. `--github` and `--json` are mutually exclusive.
+
 CLI exit codes: **0** no findings in supported input; **1** at least one finding; **2** incomplete inspection or input error (takes precedence over 1). JSON output has `status` and one `results` entry per input.
 
 ## Supported rules
@@ -54,14 +68,14 @@ CLI exit codes: **0** no findings in supported input; **1** at least one finding
 | TX006 | [ALTER SYSTEM](https://www.postgresql.org/docs/current/sql-altersystem.html) |
 | TX007 | [CREATE TABLESPACE](https://www.postgresql.org/docs/current/sql-createtablespace.html) |
 | TX008 | [DROP TABLESPACE](https://www.postgresql.org/docs/current/sql-droptablespace.html) |
-| TX009 | [REINDEX concurrently or at schema, database or system scope](https://www.postgresql.org/docs/current/sql-reindex.html) |
+| TX009 | [REINDEX concurrently (keyword or parenthesized boolean option) or at schema, database or system scope](https://www.postgresql.org/docs/current/sql-reindex.html) |
 
 The scanner recognizes explicit BEGIN/START TRANSACTION, COMMIT/END, ROLLBACK/ABORT, AND CHAIN, rollback-to-savepoint, and PREPARE TRANSACTION. It skips comments (including nested block comments), quoted strings and identifiers, escape strings, dollar quotes, and semicolons inside balanced parentheses. It reports incomplete analysis instead of guessing about inline COPY FROM STDIN data, psql metacommands, unquoted BEGIN ATOMIC routine bodies, or unclosed delimiters.
 
 ## Limitations and remediation
 
 - Not a full PostgreSQL grammar, executor, safety auditor or migration-framework adapter. It cannot inspect dynamic SQL, included files, database schemas, permissions, locks, partitioned objects, or extensions. It assumes standard-conforming strings and does not track session lexical settings.
-- Plain REINDEX INDEX/TABLE can also be forbidden for partitioned objects; static text cannot determine that. Other transaction restrictions not listed above are outside this first release.
+- Plain REINDEX INDEX/TABLE can also be forbidden for partitioned objects; static text cannot determine that. For parenthesized CONCURRENTLY, common boolean spellings are recognized; unusual encodings that cannot be resolved cause incomplete analysis in a transaction. Other transaction restrictions not listed above are outside this first release.
 - `--assume-transaction` is deliberately conservative and treats all statements as wrapped, even after a textual COMMIT. A migration runner may use different semantics.
 - A finding is a reason to review configuration and split transaction-incompatible operations into appropriate separately executed migrations. Do not blindly remove transaction boundaries; that can change atomicity and failure recovery.
 - The examples are not deployment instructions and are not intended to be applied to a real database.
